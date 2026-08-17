@@ -1,14 +1,14 @@
 # Reddit Translation Blocker
 
-A Chrome extension (Manifest V3) that removes translated Reddit posts from Google Search results by appending a `-inurl:?tl=` exclusion operator whenever the user searches for something containing "reddit".
+A Chrome extension (Manifest V3) that removes translated Reddit posts from Google Search results by hiding them at the DOM level on the results page.
 
 ## What it does
 
-When the user searches Google for any term containing "reddit", the extension:
-1. Detects the search bar value
-2. Appends `-inurl:?tl=` to exclude translated Reddit URLs (which contain `?tl=` in their path)
-3. Re-triggers the search automatically
-4. Repeats on every subsequent SPA navigation via a `MutationObserver` URL-diff check
+When Google Search results contain a Reddit URL that Reddit served in translated form (URL contains `?tl=` or `&tl=`), the extension:
+1. Finds each result's title heading (`h3`) and resolves its link's real URL (unwrapping Google's `/url?q=` redirects)
+2. Checks whether that URL points to a Reddit page carrying a `tl=` translation parameter
+3. Hides the whole result block (`display: none`)
+4. Re-scans on every subsequent SPA navigation and when Google lazily loads more results (`MutationObserver`)
 
 The popup lets users enable/disable the blocker and select their preferred UI language (10 languages supported). The language setting currently only controls the popup UI — it is not yet wired to the filter itself.
 
@@ -33,11 +33,13 @@ documents/
 ## Key implementation details
 
 ### `scripts/script.js`
-- Injected into every `https://www.google.com/search*` page
-- Uses `textarea[class="gLFyf"]` to find the search bar and `button[class="HZVG1b Tg7LZd"]` for the search button — **both are hard-coded Google class names and will break if Google changes them**; more robust alternatives are `textarea[name="q"]` and `form[role="search"] button[type="submit"]`
-- Checks `searchBar.value.toLowerCase().includes("reddit")` — triggers on any search containing the word, including "subreddit"
-- Guard: only appends if `-inurl:?tl=` is not already present (exact string match)
-- Fallback: if the button is not found, dispatches a synthetic Enter `KeyboardEvent`
+- Injected only into Google search result pages (`https://[www.]google.<tld>/search*`); `manifest.json` lists the supported Google country domains explicitly — match patterns can't wildcard the TLD, so add `google.xx` (both `google.xx` and `*.google.xx`) to `content_scripts[0].matches` to support a new country
+- Works at the DOM level: `document.querySelectorAll('h3')` targets result-title headings, then `heading.closest('a[href]')` resolves each result's link — titles live inside the anchor, so no Google-specific class names are needed
+- `getTargetUrl()` unwraps Google's `/url?q=...` redirect wrapper before checking the URL
+- `isTranslatedRedditUrl()` matches Reddit URLs carrying a `tl=` query parameter — covers both `?tl=` and `&tl=` — via `/(?:^|[^a-z0-9])reddit\.com/i` and `/[?&]tl=/`
+- `findResultBlock()` walks up from the heading until the container would span more than one result heading, then hides that block with `display: none` (bounded to avoid hiding the whole page on single-result searches)
+- No longer appends `-inurl:?tl=` to the query: Google's `inurl:` operator cannot match query-string parameters, so that approach was ineffective
+- Observer re-runs immediately on URL changes and (debounced, 250 ms) when Google lazily adds results
 
 ### `scripts/popup.js`
 - Reads `blockerEnabled` and `targetLanguage` from `chrome.storage.local`
@@ -53,8 +55,9 @@ documents/
 
 ## Known limitations
 
-- Only blocks `?tl=` — the `&tl=` variant (acknowledged in a code comment) is not handled
-- Selectors are brittle against Google UI updates
+- Hiding is client-side only: translated results are still fetched by Google, then hidden after render — this is by design, since `inurl:` cannot exclude them server-side
+- Relies on the result title being an `h3` inside the result link (Google's current structure); a layout change would need the selector updated
+- Only blocks Reddit URLs (`reddit.com`) — translated pages on other domains aren't affected
 - The `targetLanguage` value is stored but not used by the content script filter
 
 ## No build step

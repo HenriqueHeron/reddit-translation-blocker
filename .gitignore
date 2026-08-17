@@ -1,0 +1,9 @@
+# Release packages (Chrome Web Store upload zips)
+*.zip
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Dependencies (no build step, but keep node_modules out anyway)
+node_modules/
